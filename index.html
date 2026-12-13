@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>この端末の現在地</title>
+<style>
+  :root {
+    --bg: #eef3f1;
+    --ink: #17302b;
+    --sub: #55706a;
+    --line: #c5d6d0;
+    --accent: #0f6b5c;
+    --panel: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1a18;
+      --ink: #e3f0ec;
+      --sub: #94b0a9;
+      --line: #2a403b;
+      --accent: #4cc4ad;
+      --panel: #16231f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+    line-height: 1.7;
+    display: flex;
+    justify-content: center;
+    padding: 32px 16px;
+  }
+  main { width: 100%; max-width: 560px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: .02em; }
+  .lead { color: var(--sub); margin: 0 0 24px; font-size: .95rem; }
+  button {
+    font: inherit;
+    font-weight: 600;
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: 6px;
+    padding: 12px 20px;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 24px; }
+  button.ghost { background: transparent; color: var(--accent); border: 1.5px solid var(--accent); }
+  #result {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 5px solid var(--accent);
+    border-radius: 6px;
+    padding: 20px;
+  }
+  #addr { font-size: 1.25rem; font-weight: 700; margin: 0 0 12px; word-break: break-word; }
+  dl { margin: 0; display: grid; grid-template-columns: 7em 1fr; gap: 6px 12px; font-size: .92rem; }
+  dt { color: var(--sub); }
+  dd { margin: 0; word-break: break-all; }
+  .note { color: var(--sub); font-size: .82rem; margin-top: 20px; }
+  a { color: var(--accent); }
+  .err { color: #b3261e; }
+  @media (prefers-color-scheme: dark) { .err { color: #ff8a80; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>この端末の現在地</h1>
+  <p class="lead">いま開いている端末の位置から、住所を調べます。</p>
+
+  <div class="btns">
+    <button id="gps">正確な位置で調べる</button>
+    <button id="ip" class="ghost">IPアドレスから調べる</button>
+  </div>
+
+  <section id="result" aria-live="polite">
+    <p id="addr">ボタンを押すと住所が表示されます。</p>
+    <dl id="detail"></dl>
+  </section>
+
+  <p class="note">
+    「正確な位置」はブラウザの許可ダイアログで許可した場合のみ、GPS・Wi-Fiの情報を使います。
+    「IPアドレス」は許可不要ですが、市区町村レベルのおおよその位置です。
+    結果はこの画面に表示するだけで、サーバーへの保存や送信はしていません。
+    住所の変換には OpenStreetMap Nominatim、IP位置情報には ipwho.is を利用します。
+  </p>
+</main>
+
+<script>
+const addrEl = document.getElementById('addr');
+const detailEl = document.getElementById('detail');
+const gpsBtn = document.getElementById('gps');
+const ipBtn = document.getElementById('ip');
+
+function setBusy(b) { gpsBtn.disabled = ipBtn.disabled = b; }
+
+function showError(msg) {
+  addrEl.innerHTML = '<span class="err"></span>';
+  addrEl.firstChild.textContent = msg;
+  detailEl.innerHTML = '';
+}
+
+function row(label, value) {
+  const dt = document.createElement('dt'); dt.textContent = label;
+  const dd = document.createElement('dd');
+  if (value instanceof Node) dd.appendChild(value); else dd.textContent = value;
+  detailEl.append(dt, dd);
+}
+
+async function reverse(lat, lon) {
+  const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=ja&zoom=18&lat='
+    + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lon);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('住所の変換に失敗しました (' + r.status + ')');
+  return r.json();
+}
+
+function render(source, lat, lon, geo, extra) {
+  const a = geo.address || {};
+  const pref = a.state || a.province || '';
+  const rest = [a.city || a.town || a.village || a.county, a.suburb || a.neighbourhood || a.quarter,
+                a.road, a.house_number].filter(Boolean).join(' ');
+  const zip = a.postcode ? '〒' + a.postcode + ' ' : '';
+  addrEl.textContent = (zip + pref + ' ' + rest).trim() || geo.display_name || '住所を特定できませんでした';
+  detailEl.innerHTML = '';
+  row('取得方法', source);
+  row('緯度・経度', lat.toFixed(5) + ', ' + lon.toFixed(5));
+  if (geo.display_name) row('詳細', geo.display_name);
+  if (extra) for (const [k, v] of extra) row(k, v);
+  const link = document.createElement('a');
+  link.href = 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=17/' + lat + '/' + lon;
+  link.target = '_blank'; link.rel = 'noopener'; link.textContent = '地図で見る';
+  row('地図', link);
+}
+
+gpsBtn.addEventListener('click', () => {
+  if (!navigator.geolocation) return showError('このブラウザは位置情報に対応していません。');
+  setBusy(true);
+  addrEl.textContent = '位置を取得しています…';
+  detailEl.innerHTML = '';
+  navigator.geolocation.getCurrentPosition(async pos => {
+    try {
+      const { latitude: lat, longitude: lon, accuracy } = pos.coords;
+      const geo = await reverse(lat, lon);
+      render('端末の位置情報 (GPS/Wi-Fi)', lat, lon, geo, [['精度', '約 ' + Math.round(accuracy) + ' m']]);
+    } catch (e) { showError(e.message); }
+    setBusy(false);
+  }, err => {
+    const m = { 1: '位置情報の利用が許可されませんでした。ブラウザの設定で許可するか、IPアドレスから調べてください。',
+                2: '位置を特定できませんでした。', 3: '位置の取得がタイムアウトしました。' };
+    showError(m[err.code] || '位置の取得に失敗しました。');
+    setBusy(false);
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+});
+
+ipBtn.addEventListener('click', async () => {
+  setBusy(true);
+  addrEl.textContent = 'IPアドレスから調べています…';
+  detailEl.innerHTML = '';
+  try {
+    const g = await (await fetch('https://ipwho.is/')).json();
+    if (!g.success) throw new Error(g.message || 'IP位置情報を取得できませんでした');
+    const geo = await reverse(g.latitude, g.longitude);
+    render('IPアドレス (おおよその位置)', g.latitude, g.longitude, geo,
+      [['IPアドレス', g.ip], ['回線', (g.connection && g.connection.isp) || '不明']]);
+  } catch (e) { showError(e.message); }
+  setBusy(false);
+});
+</script>
+</body>
+</html>
